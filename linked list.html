@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Linked List Visualizer</title>
+<style>
+  :root{--bg:#0f172a;--card:#1e293b;--line:#334155;--text:#e2e8f0;--muted:#94a3b8;--accent:#38bdf8;--new:#22c55e;--del:#ef4444;--cur:#f59e0b}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--text);font-family:system-ui,Segoe UI,Arial,sans-serif;padding:16px;max-width:1200px;margin:auto}
+  h1{font-size:1.5rem;margin-bottom:4px}
+  .sub{color:var(--muted);margin-bottom:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:12px}
+  .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  button,input{font:inherit;border-radius:6px;border:1px solid var(--line);background:#0f172a;color:var(--text);padding:7px 12px}
+  button{cursor:pointer}
+  button:hover:not(:disabled){border-color:var(--accent)}
+  button:disabled{opacity:.4;cursor:default}
+  button.active{background:var(--accent);color:#082f49;border-color:var(--accent);font-weight:600}
+  button.danger{border-color:#7f1d1d}
+  input[type=number]{width:90px}
+  label{color:var(--muted);font-size:.9rem}
+  .group{margin-top:10px}
+  .group span{display:inline-block;width:70px;color:var(--muted);font-size:.85rem}
+  #stage{overflow-x:auto}
+  svg{display:block}
+  .node{transition:transform .45s ease}
+  .node rect{fill:#0f172a;stroke:var(--accent);stroke-width:2}
+  .node text{fill:var(--text);text-anchor:middle;font-size:16px}
+  .node .small{font-size:10px;fill:var(--muted)}
+  .node.cur rect{stroke:var(--cur);fill:#422006}
+  .node.new rect{stroke:var(--new);fill:#052e16}
+  .node.del rect{stroke:var(--del);fill:#450a0a;stroke-dasharray:5 3}
+  .node.found rect{stroke:var(--new);fill:#166534;stroke-width:4}
+  .edge{fill:none;stroke:var(--muted);stroke-width:2}
+  .ptr{font-size:13px;font-weight:700;text-anchor:middle}
+  #msg{min-height:44px;font-size:1.05rem;margin-top:8px;border-left:4px solid var(--accent);padding:8px 12px;background:#0f172a;border-radius:4px}
+  .cols{display:grid;grid-template-columns:3fr 2fr;gap:12px}
+  @media(max-width:760px){.cols{grid-template-columns:1fr}}
+  pre{font-family:Consolas,Menlo,monospace;font-size:.85rem;overflow-x:auto}
+  pre div{padding:2px 8px;border-radius:4px;white-space:pre}
+  pre div.on{background:#075985}
+  h3{font-size:1rem;margin-bottom:8px}
+  #log{max-height:180px;overflow:auto;list-style-position:inside;font-size:.9rem;color:var(--muted)}
+</style>
+</head>
+<body>
+<h1>Linked List Visualizer</h1>
+<p class="sub">Watch pointers change step by step in singly and circular linked lists.</p>
+
+<div class="card">
+  <div class="row">
+    <button id="tabS" class="active">Singly Linked List</button>
+    <button id="tabC">Circular Linked List</button>
+  </div>
+  <div class="group row">
+    <label>Value <input type="number" id="val" value="25"></label>
+    <label>Position (from 0) <input type="number" id="pos" value="1" min="0"></label>
+  </div>
+  <div class="group row"><span>Insert</span>
+    <button data-op="insertHead">At head</button>
+    <button data-op="insertTail">At end</button>
+    <button data-op="insertPos">At position</button>
+  </div>
+  <div class="group row"><span>Delete</span>
+    <button class="danger" data-op="deleteHead">Head</button>
+    <button class="danger" data-op="deleteTail">End</button>
+    <button class="danger" data-op="deletePos">At position</button>
+    <button class="danger" data-op="deleteValue">By value</button>
+  </div>
+  <div class="group row"><span>Other</span>
+    <button data-op="search">Search value</button>
+    <button data-op="traverse">Traverse</button>
+    <button data-op="reverse">Reverse</button>
+    <button id="random">Random list</button>
+    <button id="clear">Clear</button>
+  </div>
+</div>
+
+<div class="card">
+  <div id="stage"><svg id="svg" height="350"><g id="edges"></g><g id="nodes"></g><g id="labels"></g></svg></div>
+  <div id="msg" aria-live="polite"></div>
+  <div class="row group">
+    <button id="first">⏮ Start</button>
+    <button id="prev">◀ Step back</button>
+    <button id="play">▶ Play</button>
+    <button id="next">Step ▶</button>
+    <button id="last">End ⏭</button>
+    <label>Speed <input type="range" id="speed" min="1" max="5" value="3"></label>
+    <label id="counter"></label>
+  </div>
+</div>
+
+<div class="cols">
+  <div class="card"><h3 id="codeTitle">Code</h3><pre id="code"></pre></div>
+  <div class="card">
+    <h3>Complexity</h3><p id="complexity"></p>
+    <h3 class="group">History</h3><ol id="log"></ol>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const NS = "http://www.w3.org/2000/svg";
+const MAX = 10;                       // maximum nodes per list
+const W = 90, H = 50, GAP = 145, LEFT = 110, ROW = 100, LOW = 245;
+
+let type = "S";                       // "S" = singly, "C" = circular
+let uid = 0;
+const lists = { S: [], C: [] };       // each item: {id, val}
+let frames = [], step = 0, timer = null;
+let S;                                // working state while building an animation
+
+/* ---------- Model ---------- */
+const isC = () => type === "C";
+function makeState(items) {
+  const s = { nodes: {}, order: items.map(n => n.id), float: {}, head: items[0]?.id ?? null };
+  items.forEach((n, i) => {
+    const after = items[i + 1]?.id ?? (isC() ? items[0].id : null);
+    s.nodes[n.id] = { val: n.val, next: after };
+  });
+  return s;
+}
+function snap(line, msg, ptrs = {}, marks = {}) {
+  frames.push({ ...structuredClone(S), line, msg, ptrs, marks });
+}
+const id = i => S.order[i];
+function newNode(val, col) {
+  const k = ++uid;
+  S.nodes[k] = { val, next: null };
+  S.float[k] = col;                   // drawn below the list until linked
+  return k;
+}
+function link(k, i) { delete S.float[k]; S.order.splice(i, 0, k); }
+function remove(k) {
+  delete S.nodes[k]; delete S.float[k];
+  S.order = S.order.filter(x => x !== k);
+}
+
+/* ---------- Operations ----------
+   Each returns {title, code, time}. snap(lineNumber, message, pointers, marks) records one step. */
+const ops = {
+  insertHead(v) {
+    const c = isC();
+    const code = c ? [
+      "node = new Node(value)",
+      "if head == null: head = node; node.next = node; return",
+      "last = head",
+      "while last.next != head: last = last.next",
+      "node.next = head",
+      "last.next = node",
+      "head = node"
+    ] : ["node = new Node(value)", "node.next = head", "head = node"];
+    const n = S.order.length;
+    const k = newNode(v, n ? -0.5 : 0);
+    snap(0, `Create a new node with value ${v}.`, { node: k }, { [k]: "new" });
+    if (c && !n) {
+      S.head = k; S.nodes[k].next = k; link(k, 0);
+      snap(1, "The list was empty: the node becomes head and points to itself.", {}, { [k]: "new" });
+    } else {
+      let last;
+      if (c) {
+        last = id(0);
+        snap(2, "Find the last node, because it must point to the new head.", { node: k, last }, { [k]: "new" });
+        for (let i = 1; i < n; i++) {
+          last = id(i);
+          snap(3, "Move last forward.", { node: k, last }, { [k]: "new", [last]: "cur" });
+        }
+      }
+      S.nodes[k].next = S.head;
+      snap(c ? 4 : 1, "Point the new node's next to the current head.", { node: k, ...(c && { last }) }, { [k]: "new" });
+      if (c) {
+        S.nodes[last].next = k;
+        snap(5, "Point the last node to the new node, keeping the circle closed.", { node: k, last }, { [k]: "new" });
+      }
+      S.head = k; link(k, 0);
+      snap(c ? 6 : 2, "Move head to the new node. Done.", {}, { [k]: "new" });
+    }
+    return { title: `Insert ${v} at head`, code, time: c ? "O(n): the last node must be found. Keeping a tail pointer makes it O(1)." : "O(1): only two pointer updates." };
+  },
+
+  insertTail(v) { return ops.insertAt(v, S.order.length, `Insert ${v} at end`); },
+  insertPos(v, p) {
+    if (p < 0 || p > S.order.length) throw `Position must be between 0 and ${S.order.length}.`;
+    return p === 0 ? ops.insertHead(v) : ops.insertAt(v, p, `Insert ${v} at position ${p}`);
+  },
+  insertAt(v, p, title) {
+    if (p === 0) return ops.insertHead(v);
+    const c = isC();
+    const code = [
+      "node = new Node(value)",
+      "prev = head",
+      "repeat (position - 1) times: prev = prev.next",
+      "node.next = prev.next" + (c ? "   // head if at end" : "   // null if at end"),
+      "prev.next = node"
+    ];
+    const k = newNode(v, p - 0.5);
+    snap(0, `Create a new node with value ${v}.`, { node: k }, { [k]: "new" });
+    let prev = id(0);
+    snap(1, "Start prev at the head.", { node: k, prev }, { [k]: "new", [prev]: "cur" });
+    for (let i = 1; i < p; i++) {
+      prev = id(i);
+      snap(2, `Move prev to position ${i}.`, { node: k, prev }, { [k]: "new", [prev]: "cur" });
+    }
+    S.nodes[k].next = S.nodes[prev].next;
+    snap(3, "Link the new node to the node that follows prev.", { node: k, prev }, { [k]: "new", [prev]: "cur" });
+    S.nodes[prev].next = k;
+    snap(4, "Link prev to the new node.", { node: k, prev }, { [k]: "new", [prev]: "cur" });
+    link(k, p);
+    snap(4, "Insertion complete.", {}, { [k]: "new" });
+    return { title, code, time: "O(n): walk to the node before the insert point." };
+  },
+
+  deleteHead() {
+    need();
+    const c = isC(), n = S.order.length, k = id(0);
+    const code = c ? [
+      "if head.next == head: head = null; return",
+      "last = head",
+      "while last.next != head: last = last.next",
+      "head = head.next",
+      "last.next = head",
+      "free the old node"
+    ] : ["temp = head", "head = head.next", "free(temp)"];
+    if (c && n === 1) {
+      snap(0, "There is only one node.", { temp: k }, { [k]: "del" });
+      remove(k); S.head = null;
+      snap(0, "head = null. The list is now empty.");
+    } else {
+      let last;
+      if (c) {
+        last = k;
+        snap(1, "Find the last node.", { last }, { [k]: "del" });
+        for (let i = 1; i < n; i++) {
+          last = id(i);
+          snap(2, "Move last forward.", { last }, { [k]: "del", [last]: "cur" });
+        }
+      } else snap(0, "Remember the current head in temp.", { temp: k }, { [k]: "del" });
+      S.head = id(1) ?? null; S.float[k] = 0;
+      snap(c ? 3 : 1, "Move head to the second node.", { temp: k, ...(c && { last }) }, { [k]: "del" });
+      if (c) {
+        S.nodes[last].next = S.head;
+        snap(4, "Point the last node to the new head.", { temp: k, last }, { [k]: "del" });
+      }
+      remove(k);
+      snap(c ? 5 : 2, "Free the old head. Done.");
+    }
+    return { title: "Delete head", code, time: c ? "O(n): the last node must be found." : "O(1): just move head." };
+  },
+
+  deleteTail() { need(); return ops.removeAt(S.order.length - 1, "Delete last node"); },
+  deletePos(v, p) {
+    need();
+    if (p < 0 || p >= S.order.length) throw `Position must be between 0 and ${S.order.length - 1}.`;
+    return ops.removeAt(p, `Delete position ${p}`);
+  },
+  deleteValue(v) {
+    need();
+    const p = S.order.findIndex(k => S.nodes[k].val === v);
+    const code = [
+      "curr = head, index = 0",
+      "while curr.value != value: curr = curr.next",
+      "if not found: return",
+      "delete the node at index"
+    ];
+    const end = p < 0 ? S.order.length : p + 1;
+    for (let i = 0; i < end; i++)
+      snap(i ? 1 : 0, `Is ${S.nodes[id(i)].val} equal to ${v}?`, { curr: id(i) }, { [id(i)]: "cur" });
+    if (p < 0) {
+      snap(2, `${v} is not in the list. Nothing was deleted.`);
+      return { title: `Delete value ${v}`, code, time: "O(n)" };
+    }
+    snap(3, `Found ${v} at position ${p}. Now unlink it.`, { curr: id(p) }, { [id(p)]: "found" });
+    const searched = frames; frames = [];
+    const res = ops.removeAt(p, `Delete value ${v}`);
+    // show the search first, then the unlinking steps under the same code panel
+    frames = searched.concat(frames.map(f => ({ ...f, line: 3 })));
+    return { ...res, code };
+  },
+  removeAt(p, title) {
+    if (p === 0) return { ...ops.deleteHead(), title };
+    const c = isC();
+    const code = [
+      "prev = head",
+      "repeat (position - 1) times: prev = prev.next",
+      "temp = prev.next",
+      "prev.next = temp.next" + (c ? "   // head if temp is last" : "   // null if temp is last"),
+      "free(temp)"
+    ];
+    let prev = id(0);
+    snap(0, "Start prev at the head.", { prev }, { [prev]: "cur" });
+    for (let i = 1; i < p; i++) {
+      prev = id(i);
+      snap(1, `Move prev to position ${i}.`, { prev }, { [prev]: "cur" });
+    }
+    const k = id(p);
+    snap(2, "temp is the node to delete.", { prev, temp: k }, { [prev]: "cur", [k]: "del" });
+    S.nodes[prev].next = S.nodes[k].next; S.float[k] = p;
+    snap(3, "Bypass temp: prev now points past it.", { prev, temp: k }, { [prev]: "cur", [k]: "del" });
+    remove(k);
+    snap(4, "Free temp. Done.");
+    return { title, code, time: "O(n): walk to the node before the target." };
+  },
+
+  search(v) {
+    need();
+    const c = isC();
+    const code = c ? [
+      "curr = head, index = 0",
+      "do:",
+      "    if curr.value == value: return index",
+      "    curr = curr.next, index++",
+      "while curr != head",
+      "return -1"
+    ] : [
+      "curr = head, index = 0",
+      "while curr != null:",
+      "    if curr.value == value: return index",
+      "    curr = curr.next, index++",
+      "return -1"
+    ];
+    snap(0, "Start at the head.", { curr: id(0) }, { [id(0)]: "cur" });
+    for (let i = 0; i < S.order.length; i++) {
+      const k = id(i);
+      if (S.nodes[k].val === v) {
+        snap(2, `Found ${v} at position ${i}.`, { curr: k }, { [k]: "found" });
+        return { title: `Search ${v}`, code, time: "O(n)" };
+      }
+      snap(2, `${S.nodes[k].val} is not ${v}.`, { curr: k }, { [k]: "cur" });
+    }
+    snap(c ? 5 : 4, c ? `Back at the head: ${v} is not in the list.` : `Reached null: ${v} is not in the list.`);
+    return { title: `Search ${v}`, code, time: "O(n)" };
+  },
+
+  traverse() {
+    need();
+    const c = isC();
+    const code = c
+      ? ["curr = head", "do:", "    visit(curr)", "    curr = curr.next", "while curr != head"]
+      : ["curr = head", "while curr != null:", "    visit(curr)", "    curr = curr.next"];
+    const seen = [];
+    snap(0, "Start at the head.", { curr: id(0) });
+    S.order.forEach(k => {
+      seen.push(S.nodes[k].val);
+      snap(2, `Visited: ${seen.join(" → ")}`, { curr: k }, { [k]: "cur" });
+    });
+    snap(c ? 4 : 1, `${c ? "curr is back at head" : "curr is null"}, so stop. Result: ${seen.join(" → ")}`, c ? { curr: S.head } : {});
+    return { title: "Traverse", code, time: "O(n)" };
+  },
+
+  reverse() {
+    need();
+    const c = isC(), n = S.order.length;
+    const code = c ? [
+      "prev = last node, curr = head",
+      "do:",
+      "    nxt = curr.next",
+      "    curr.next = prev",
+      "    prev = curr, curr = nxt",
+      "while curr != head",
+      "head = prev"
+    ] : [
+      "prev = null, curr = head",
+      "while curr != null:",
+      "    nxt = curr.next",
+      "    curr.next = prev",
+      "    prev = curr, curr = nxt",
+      "head = prev"
+    ];
+    let prev = c ? id(n - 1) : null, curr = S.head;
+    snap(0, c ? "prev starts at the last node, curr at head." : "prev starts at null, curr at head.", { prev, curr });
+    for (let i = 0; i < n; i++) {
+      const nxt = S.nodes[curr].next;
+      snap(2, "Save the next node in nxt.", { prev, curr, nxt }, { [curr]: "cur" });
+      S.nodes[curr].next = prev;
+      snap(3, "Reverse curr's pointer.", { prev, curr, nxt }, { [curr]: "cur" });
+      prev = curr; curr = nxt;
+      snap(4, "Advance prev and curr.", { prev, curr });
+    }
+    S.head = prev;
+    snap(c ? 6 : 5, "head moves to prev.", { prev });
+    S.order.reverse();
+    snap(c ? 6 : 5, "Reversed. Nodes are redrawn starting from the new head.");
+    return { title: "Reverse", code, time: "O(n) time, O(1) extra space." };
+  }
+};
+function need() { if (!S.order.length) throw "The list is empty. Insert a node first."; }
+
+/* ---------- Drawing ---------- */
+function el(name, attrs = {}, parent, text) {
+  const e = document.createElementNS(NS, name);
+  for (const a in attrs) e.setAttribute(a, attrs[a]);
+  if (text !== undefined) e.textContent = text;
+  parent?.appendChild(e);
+  return e;
+}
+el("path", { d: "M0,0 L10,5 L0,10 z", fill: "#94a3b8" },
+  el("marker", { id: "arrow", viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto" },
+    el("defs", {}, $("svg"))));
+
+const nodeEls = {};
+function draw() {
+  const f = frames[step];
+  const at = {};
+  f.order.forEach((k, i) => at[k] = { x: LEFT + i * GAP, y: ROW, col: i });
+  for (const k in f.float) at[k] = { x: LEFT + f.float[k] * GAP, y: LOW, col: f.float[k] };
+
+  // nodes (elements are reused so that movement is animated)
+  for (const k in nodeEls) if (!at[k]) { nodeEls[k].remove(); delete nodeEls[k]; }
+  for (const k in at) {
+    let g = nodeEls[k];
+    if (!g) {
+      g = nodeEls[k] = el("g", {}, $("nodes"));
+      el("rect", { width: W, height: H, rx: 8 }, g);
+      el("line", { x1: 58, x2: 58, y1: 0, y2: H, stroke: "#334155" }, g);
+      el("text", { x: 29, y: 31 }, g, f.nodes[k].val);
+      el("text", { x: 74, y: 16, class: "small" }, g, "next");
+      el("text", { x: 74, y: 37, class: "dot" }, g);
+    }
+    g.setAttribute("class", "node " + (f.marks[k] || ""));
+    g.style.transform = `translate(${at[k].x}px, ${at[k].y}px)`;
+    g.querySelector(".dot").textContent = f.nodes[k].next == null ? "∅" : "●";
+  }
+
+  $("edges").innerHTML = ""; $("labels").innerHTML = "";
+  const edge = d => el("path", { d, class: "edge", "marker-end": "url(#arrow)" }, $("edges"));
+  const label = (x, y, text, color) => el("text", { x, y, class: "ptr", fill: color }, $("labels"), text);
+
+  for (const k in at) {
+    const to = f.nodes[k].next, a = at[k];
+    if (to == null) continue;
+    const b = at[to];
+    if (!b) continue;                                   // target already freed
+    const sx = a.x + 74, sy = a.y + 32;
+    if (to == k)                                        // self loop
+      edge(`M${sx},${a.y} C${sx + 30},${a.y - 60} ${a.x - 10},${a.y - 60} ${a.x + 25},${a.y}`);
+    else if (a.y !== b.y)                               // to or from the lower row
+      edge(`M${sx},${sy} L${b.x + (a.y > b.y ? 29 : 0)},${a.y > b.y ? b.y + H : b.y + 10}`);
+    else if (b.x > a.x && (b.col - a.col <= 1 || !f.order.some(m => !(m in f.float) && at[m].x > a.x && at[m].x < b.x)))
+      edge(`M${sx},${sy} L${b.x},${sy}`);
+    else {                                              // backward or skipping: arc above
+      const lift = Math.min(95, 35 + Math.abs(a.col - b.col) * 12);
+      edge(`M${sx},${a.y} C${sx},${a.y - lift} ${b.x + 29},${b.y - lift} ${b.x + 29},${b.y}`);
+    }
+  }
+
+  // NULL marker after the node(s) whose next is null (singly list)
+  if (type === "S") f.order.forEach(k => {
+    if (!(k in f.float) && f.nodes[k].next == null) {
+      const a = at[k], last = k == f.order[f.order.length - 1];
+      if (last) { edge(`M${a.x + 74},${a.y + 32} L${a.x + GAP - 5},${a.y + 32}`); label(a.x + GAP + 20, a.y + 37, "NULL", "#94a3b8"); }
+    }
+  });
+
+  // head and helper pointers, stacked under their node
+  const under = {};
+  const ptrs = { head: f.head, ...f.ptrs };
+  const colors = { head: "#38bdf8", node: "#22c55e", temp: "#ef4444", curr: "#f59e0b", prev: "#c084fc", nxt: "#f472b6", last: "#2dd4bf" };
+  let nulls = 0;
+  for (const name in ptrs) {
+    const k = ptrs[name];
+    if (k == null || !at[k]) {
+      label(40, ROW + 20 + nulls++ * 17, `${name}=NULL`, colors[name]);
+      continue;
+    }
+    const n = under[k] = (under[k] || 0) + 1;
+    label(at[k].x + W / 2, at[k].y + H + n * 17, "↑ " + name, colors[name]);
+  }
+  if (!f.order.length && !Object.keys(f.float).length) label(230, ROW + 30, "The list is empty", "#94a3b8");
+
+  $("svg").setAttribute("width", Math.max(600, LEFT + Math.max(f.order.length, 1) * GAP + 60));
+  $("msg").textContent = f.msg;
+  [...$("code").children].forEach((d, i) => d.classList.toggle("on", i === f.line));
+  $("counter").textContent = `Step ${step + 1} / ${frames.length}`;
+  $("first").disabled = $("prev").disabled = step === 0;
+  $("last").disabled = $("next").disabled = step === frames.length - 1;
+}
+
+/* ---------- Playback ---------- */
+function stop() { clearInterval(timer); timer = null; $("play").textContent = "▶ Play"; }
+function play() {
+  stop();
+  if (step === frames.length - 1) step = 0;
+  draw();
+  if (frames.length < 2) return;
+  $("play").textContent = "⏸ Pause";
+  timer = setInterval(() => {
+    step++; draw();
+    if (step >= frames.length - 1) stop();
+  }, [1800, 1300, 900, 600, 350][$("speed").value - 1]);
+}
+function go(i) { stop(); step = Math.max(0, Math.min(frames.length - 1, i)); draw(); }
+
+function run(name) {
+  stop();
+  const v = Number($("val").value), p = Number($("pos").value);
+  const needsValue = name.startsWith("insert") || name === "search" || name === "deleteValue";
+  const needsPos = name.endsWith("Pos");
+  try {
+    if (needsValue && ($("val").value === "" || !Number.isInteger(v) || Math.abs(v) > 9999)) throw "Enter a whole number from -9999 to 9999.";
+    if (needsPos && ($("pos").value === "" || !Number.isInteger(p))) throw "Enter a whole number as the position.";
+    if (name.startsWith("insert") && lists[type].length >= MAX) throw `The demo is limited to ${MAX} nodes.`;
+    S = makeState(lists[type]); frames = [];
+    const res = ops[name](v, p);
+    // save the final result
+    const end = frames[frames.length - 1];
+    lists[type] = end.order.map(k => ({ id: k, val: end.nodes[k].val }));
+    showCode(res.title, res.code);
+    $("complexity").textContent = res.time;
+    const li = document.createElement("li");
+    li.textContent = `${isC() ? "Circular" : "Singly"}: ${res.title}`;
+    $("log").prepend(li);
+    step = 0; play();
+  } catch (e) {
+    if (typeof e !== "string") throw e;
+    idle(e);
+  }
+}
+function showCode(title, code) {
+  $("codeTitle").textContent = title;
+  $("code").innerHTML = "";
+  code.forEach(line => { const d = document.createElement("div"); d.textContent = line; $("code").appendChild(d); });
+}
+function idle(msg) {
+  stop();
+  S = makeState(lists[type]); frames = []; step = 0;
+  snap(-1, msg);
+  draw();
+}
+const intro = () => isC()
+  ? "Circular linked list: the last node points back to the head, so there is no NULL."
+  : "Singly linked list: each node points to the next one; the last points to NULL.";
+
+function randomList(t) {
+  lists[t] = Array.from({ length: 4 }, () => ({ id: ++uid, val: 1 + Math.floor(Math.random() * 99) }));
+}
+function reset(msg) {
+  showCode("Code", ["// Choose an operation to see its steps"]);
+  $("complexity").textContent = "Run an operation to see its cost.";
+  idle(msg);
+}
+function setType(t) {
+  type = t;
+  $("tabS").classList.toggle("active", t === "S");
+  $("tabC").classList.toggle("active", t === "C");
+  reset(intro());
+}
+
+document.querySelectorAll("[data-op]").forEach(b => b.onclick = () => run(b.dataset.op));
+$("tabS").onclick = () => setType("S");
+$("tabC").onclick = () => setType("C");
+$("random").onclick = () => { randomList(type); reset("Created a random list."); };
+$("clear").onclick = () => { lists[type] = []; reset("List cleared."); };
+$("play").onclick = () => timer ? stop() : play();
+$("prev").onclick = () => go(step - 1);
+$("next").onclick = () => go(step + 1);
+$("first").onclick = () => go(0);
+$("last").onclick = () => go(frames.length - 1);
+$("speed").oninput = () => { if (timer) play(); };
+
+randomList("S"); randomList("C");
+setType("S");
+</script>
+</body>
+</html>
